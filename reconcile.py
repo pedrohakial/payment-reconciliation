@@ -8,31 +8,53 @@ Rules (from the finance team):
 """
 
 
-def find_unsettled(payments, settlements):
+from collections.abc import Sequence
+from decimal import ROUND_HALF_UP, Decimal, localcontext
+from typing import TypedDict
+
+
+class PaymentRecord(TypedDict):
+    payment_id: str
+    amount_cents: int
+
+
+def find_unsettled(
+    payments: Sequence[PaymentRecord],
+    settlements: Sequence[PaymentRecord],
+) -> list[str]:
     """Ids of the payments with no matching settlement, in the order of `payments`.
 
     payments and settlements are lists of dicts: {"payment_id": str, "amount_cents": int}.
     """
-    unsettled = []
-    for p in payments:
-        settled = False
-        for s in settlements:
-            if s["payment_id"] == p["payment_id"]:
-                settled = True
-                break
-        if not settled:
-            unsettled.append(p["payment_id"])
-    return unsettled
+    settled_pairs = {(s["payment_id"], s["amount_cents"]) for s in settlements}
+    return [
+        p["payment_id"]
+        for p in payments
+        if (p["payment_id"], p["amount_cents"]) not in settled_pairs
+    ]
 
 
-def merchant_fee_cents(amount_cents, rate_percent):
+def merchant_fee_cents(amount_cents: int, rate_percent: str) -> int:
     """Fee in whole cents for one payment. rate_percent is text, for example "2.9"."""
-    return round(amount_cents * float(rate_percent) / 100)
+    rate = Decimal(rate_percent)
+    if not rate.is_finite():
+        raise ValueError(f"rate_percent must be finite, got {rate_percent!r}")
+    amount = Decimal(amount_cents)
+    prec = len(amount.as_tuple().digits) + len(rate.as_tuple().digits) + 2
+    with localcontext(prec=max(prec, 28), rounding=ROUND_HALF_UP):
+        fee = (amount * rate).scaleb(-2)
+        return int(fee.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 if __name__ == "__main__":
-    payments = [{"payment_id": "p1", "amount_cents": 1000}, {"payment_id": "p2", "amount_cents": 2500},
-                {"payment_id": "p3", "amount_cents": 700}]
-    settlements = [{"payment_id": "p1", "amount_cents": 1000}, {"payment_id": "p2", "amount_cents": 2400}]
+    payments: list[PaymentRecord] = [
+        {"payment_id": "p1", "amount_cents": 1000},
+        {"payment_id": "p2", "amount_cents": 2500},
+        {"payment_id": "p3", "amount_cents": 700},
+    ]
+    settlements: list[PaymentRecord] = [
+        {"payment_id": "p1", "amount_cents": 1000},
+        {"payment_id": "p2", "amount_cents": 2400},
+    ]
     print("unsettled:", find_unsettled(payments, settlements))
     print("fee on 250 cents at 1%:", merchant_fee_cents(250, "1"))
